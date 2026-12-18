@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">TV Automator</string>
+    <string name="service_description">Permite abrir apps, pulsar botones en ellas y cerrarlas automáticamente.</string>
+</resources>
