@@ -4,14 +4,19 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.text.InputType
-import android.view.View
+import android.view.KeyEvent
 import android.widget.*
 
 class MainActivity : Activity() {
 
     private data class AppItem(val pkg: String, val label: String)
+
+    private val handler = Handler(Looper.getMainLooper())
+    private var countdown = -1 // -1 = sin cuenta regresiva
 
     private var pkgA = ""
     private var pkgB = ""
@@ -23,7 +28,20 @@ class MainActivity : Activity() {
     private lateinit var etKeyDelay: EditText
     private lateinit var etOpenDelay: EditText
     private lateinit var etAfterDelay: EditText
+    private lateinit var etCloseDelay: EditText
     private lateinit var cbForce: CheckBox
+    private lateinit var cbAuto: CheckBox
+    private lateinit var logView: TextView
+
+    private val tick = object : Runnable {
+        override fun run() {
+            if (countdown < 0) return
+            if (countdown == 0) { countdown = -1; refresh(); startSequence(); return }
+            summary.text = "⏱ Se ejecuta solo en $countdown s…  (tocá cualquier botón del control para cancelar)"
+            countdown--
+            handler.postDelayed(this, 1000)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -36,10 +54,10 @@ class MainActivity : Activity() {
             text = "▶  EJECUTAR"
             textSize = 26f
             setPadding(0, 40, 0, 40)
-            setOnClickListener { run() }
+            setOnClickListener { startSequence() }
         }
 
-        // ---------- Configuración (solo la primera vez o para cambiar algo) ----------
+        // ---------- Configuración ----------
         btnA = Button(this).apply { setOnClickListener { pick("Elegí la app 1 (se abre primero)") { pkgA = it.pkg; refresh() } } }
         btnB = Button(this).apply { setOnClickListener { pick("Elegí la app 2 (se abre después)") { pkgB = it.pkg; refresh() } } }
 
@@ -48,9 +66,11 @@ class MainActivity : Activity() {
             setText(cfg.sequence); setSingleLine()
         }
         etKeyDelay = num("Pausa entre teclas (ms)", cfg.keyDelayMs)
-        etOpenDelay = num("Espera al abrir cada app (ms)", cfg.openDelayMs)
+        etOpenDelay = num("Espera tras abrir la app 1 (ms)", cfg.openDelayMs)
         etAfterDelay = num("Espera tras la secuencia, antes de abrir la app 2 (ms)", cfg.afterSeqDelayMs)
-        cbForce = CheckBox(this).apply { text = "Forzar cierre de la app 1 al final"; isChecked = cfg.forceStopA }
+        etCloseDelay = num("Espera tras abrir la app 2, antes de cerrar la app 1 (ms)", cfg.closeDelayMs)
+        cbForce = CheckBox(this).apply { text = "Forzar cierre de la app 1"; isChecked = cfg.forceStopA }
+        cbAuto = CheckBox(this).apply { text = "Ejecutar solo al abrir esta app (cuenta regresiva de 5 s)"; isChecked = cfg.autoRun }
 
         val btnAcc = Button(this).apply {
             text = "Activar servicio de accesibilidad (solo una vez)"
@@ -65,23 +85,53 @@ class MainActivity : Activity() {
             }
         }
 
+        logView = TextView(this).apply { textSize = 14f }
+
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(96, 48, 96, 48)
             addView(TextView(context).apply { text = "TV Automator"; textSize = 28f })
             addView(summary)
             addView(btnRun)
-            addView(TextView(context).apply {
-                text = "\n— Configuración —"; textSize = 20f
-            })
+            addView(TextView(context).apply { text = "\n— Configuración —"; textSize = 20f })
             addView(btnA); addView(btnB)
             addView(TextView(context).apply { text = "Secuencia del control remoto:" })
-            addView(etSeq); addView(etKeyDelay); addView(etOpenDelay); addView(etAfterDelay); addView(cbForce)
+            addView(etSeq); addView(etKeyDelay); addView(etOpenDelay); addView(etAfterDelay); addView(etCloseDelay)
+            addView(cbForce); addView(cbAuto)
             addView(btnAcc); addView(btnSave)
+            addView(TextView(context).apply { text = "\n— Registro de la última ejecución —"; textSize = 20f })
+            addView(logView)
         }
         setContentView(ScrollView(this).apply { addView(col) })
         refresh()
-        btnRun.requestFocus() // el control remoto cae directo en EJECUTAR
+        btnRun.requestFocus()
+
+        // Ejecución automática al abrir la app (solo en un inicio nuevo)
+        if (savedInstanceState == null && cfg.autoRun && cfg.pkgA.isNotEmpty() &&
+            cfg.pkgB.isNotEmpty() && AutomationService.instance != null) {
+            countdown = 5
+            handler.post(tick)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        logView.text = RunLog.get(this).ifEmpty { "(todavía no se ejecutó nada)" }
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
+        super.onDestroy()
+    }
+
+    // Cualquier tecla del control cancela la cuenta regresiva
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (countdown >= 0 && event.action == KeyEvent.ACTION_DOWN) {
+            countdown = -1
+            handler.removeCallbacks(tick)
+            refresh()
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     private fun num(hint: String, v: Long) = EditText(this).apply {
@@ -96,6 +146,7 @@ class MainActivity : Activity() {
     private fun refresh() {
         btnA.text = "App 1: ${labelOf(pkgA)}  (cambiar)"
         btnB.text = "App 2: ${labelOf(pkgB)}  (cambiar)"
+        if (countdown >= 0) return
         summary.text = if (pkgA.isEmpty() || pkgB.isEmpty())
             "Primero configurá las dos apps (abajo)."
         else "${labelOf(pkgA)}  →  ${labelOf(pkgB)}"
@@ -125,10 +176,12 @@ class MainActivity : Activity() {
         etKeyDelay.text.toString().toLongOrNull() ?: 700,
         etOpenDelay.text.toString().toLongOrNull() ?: 5000,
         etAfterDelay.text.toString().toLongOrNull() ?: 3000,
-        cbForce.isChecked
+        etCloseDelay.text.toString().toLongOrNull() ?: 10000,
+        cbForce.isChecked,
+        cbAuto.isChecked
     )
 
-    private fun run() {
+    private fun startSequence() {
         val cfg = currentConfig()
         if (cfg.pkgA.isEmpty() || cfg.pkgB.isEmpty()) {
             Toast.makeText(this, "Elegí las dos apps (abajo, en Configuración)", Toast.LENGTH_LONG).show(); return
@@ -142,5 +195,6 @@ class MainActivity : Activity() {
             Toast.makeText(this, "Activá el servicio de accesibilidad (abajo, una sola vez)", Toast.LENGTH_LONG).show(); return
         }
         svc.runSequence(cfg)
+        finish() // cierra esta pantalla para no estorbar mientras corre la secuencia
     }
 }
