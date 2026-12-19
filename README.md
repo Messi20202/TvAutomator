@@ -12,7 +12,7 @@ espera 3 s, abre la app 2 y fuerza el cierre de la app 1.
 
 ## Instalar en la TV
 Pendrive + explorador de archivos, o Downloader con:
-https://github.com/TUUSUARIO/TvAutomator/releases/download/latest/app-debug.apk
+https://github.com/Messi20202/TvAutomator/releases/download/latest/app-debug.apk
 
 ## Uso
 Abrí la app > Configuración: elegí App 1 y App 2 > Guardar > Activar accesibilidad (una vez).
